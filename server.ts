@@ -32,6 +32,7 @@ import { computeHotspots, refreshHotspotsAndScores } from './server/utils/hotspo
 import { removePhoto } from './server/utils/imageUtils.ts';
 import { generateComplaintPdfBuffer } from './server/utils/pdfService.ts';
 import { getModelStatus, ReportError, submitReport } from './server/utils/reportService.ts';
+import { warmMobileNetWorker } from './server/utils/modelWorker.ts';
 
 const PORT = 3000;
 const HOST = '0.0.0.0';
@@ -603,6 +604,14 @@ async function startServer() {
 
   app.listen(PORT, HOST, () => {
     console.log(`AquaSight server running at http://${HOST}:${PORT}`);
+    if ((process.env.AQUASIGHT_BACKEND || '').trim().toLowerCase() !== 'none') {
+      void warmMobileNetWorker().catch((error: unknown) => {
+        console.error(
+          'MobileNetV2 initialization failed; Hydro-Vision fallback remains active.',
+          error instanceof Error ? error.message : error,
+        );
+      });
+    }
   });
 }
 

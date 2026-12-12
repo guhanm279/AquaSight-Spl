@@ -152,7 +152,7 @@ export interface VisionPrediction {
   label: 'Flood' | 'Non-Flood' | 'Unknown';
   confidence: number;
   flood_probability: number;
-  backend: 'hydro-vision' | 'none';
+  backend: 'keras' | 'ensemble' | 'hydro-vision' | 'none';
   message: string;
   diagnostics?: VisionDiagnostics;
 }

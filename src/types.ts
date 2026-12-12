@@ -93,7 +93,7 @@ export interface VisionDiagnostics {
 }
 
 export interface ModelStatus {
-  backend: 'keras' | 'lite' | 'hydro-vision' | 'none';
+  backend: 'keras' | 'lite' | 'ensemble' | 'hydro-vision' | 'none';
   name: string;
   ready: boolean;
   metrics: {

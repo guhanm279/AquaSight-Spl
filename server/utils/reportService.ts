@@ -1,4 +1,4 @@
-import type { ModelStatus, Severity, SubmitReportResult } from '../../src/types.ts';
+import type { ModelStatus, ReportStatus, Severity, SubmitReportResult } from '../../src/types.ts';
 import * as config from '../config.ts';
 import * as store from '../store.ts';
 import { dispatchNotifications, getActiveAlerts } from './alertUtils.ts';
@@ -17,7 +17,8 @@ import {
 } from './helpers.ts';
 import { hotspotForReport, refreshHotspotsAndScores } from './hotspotUtils.ts';
 import * as imageUtils from './imageUtils.ts';
-import { classifyFloodImage } from './visionClassifier.ts';
+import { classifyWithMobileNet, getMobileNetWorkerStatus } from './modelWorker.ts';
+import { classifyFloodImage, type VisionPrediction } from './visionClassifier.ts';
 
 export const AUTO_RAIN = 'Auto (live from Open-Meteo)';
 
@@ -38,11 +39,57 @@ export function getModelStatus(): ModelStatus {
       metrics: {},
     };
   }
+  const model = getMobileNetWorkerStatus();
+  if (model.ready) {
+    return {
+      backend: 'ensemble',
+      name: 'MobileNetV2 + Hydro-Vision Ensemble',
+      ready: true,
+      metrics: {},
+    };
+  }
   return {
     backend: 'hydro-vision',
-    name: 'Hydro-Vision Pixel CV Engine',
+    name: model.loading
+      ? 'Hydro-Vision (MobileNetV2 loading)'
+      : model.unavailableReason
+        ? 'Hydro-Vision (MobileNetV2 unavailable)'
+        : 'Hydro-Vision Pixel CV Engine',
     ready: true,
     metrics: {},
+  };
+}
+
+function combinePredictions(
+  hydro: VisionPrediction,
+  mobileNet: Awaited<ReturnType<typeof classifyWithMobileNet>>,
+): VisionPrediction {
+  const floodProbability = (hydro.flood_probability + mobileNet.flood_probability) / 2;
+  if (hydro.label !== mobileNet.label) {
+    return {
+      label: 'Unknown',
+      confidence: 0,
+      flood_probability: floodProbability,
+      backend: 'ensemble',
+      message:
+        `MobileNetV2 and Hydro-Vision disagree ` +
+        `(MobileNetV2 ${Math.round(mobileNet.flood_probability * 100)}%, ` +
+        `Hydro-Vision ${Math.round(hydro.flood_probability * 100)}%); routed to manual review.`,
+      diagnostics: hydro.diagnostics,
+    };
+  }
+
+  const confidence = hydro.label === 'Flood' ? floodProbability : 1 - floodProbability;
+  return {
+    label: hydro.label,
+    confidence: Math.round(confidence * 10000) / 10000,
+    flood_probability: Math.round(floodProbability * 10000) / 10000,
+    backend: 'ensemble',
+    message:
+      `MobileNetV2 + Hydro-Vision agree: ${hydro.label} ` +
+      `(MobileNetV2 ${Math.round(mobileNet.flood_probability * 100)}%, ` +
+      `Hydro-Vision ${Math.round(hydro.flood_probability * 100)}%).`,
+    diagnostics: hydro.diagnostics,
   };
 }
 
@@ -128,17 +175,38 @@ export async function submitReport(params: {
     }
   }
 
-  const modelStatus = getModelStatus();
-  const pred = modelStatus.ready
-    ? classifyFloodImage(params.photoBytes)
-    : {
-        label: 'Unknown' as const,
-        confidence: 0.0,
-        flood_probability: 0.0,
-        backend: 'none' as const,
-        message: 'Automatic classifier disabled — routed to manual review.',
+  let pred: VisionPrediction;
+  if ((process.env.AQUASIGHT_BACKEND || '').trim().toLowerCase() === 'none') {
+    pred = {
+      label: 'Unknown',
+      confidence: 0,
+      flood_probability: 0,
+      backend: 'none',
+      message: 'Automatic classifier disabled — routed to manual review.',
+    };
+  } else {
+    const hydro = classifyFloodImage(params.photoBytes);
+    try {
+      pred = combinePredictions(hydro, await classifyWithMobileNet(params.photoBytes));
+    } catch (error) {
+      console.error(
+        'MobileNetV2 inference failed; continuing with Hydro-Vision.',
+        error instanceof Error ? error.message : error,
+      );
+      pred = {
+        ...hydro,
+        message: `${hydro.message} MobileNetV2 unavailable for this report; Hydro-Vision fallback used.`,
       };
-  const [status, reasons] = decideStatus(pred.label, pred.confidence, flags);
+    }
+  }
+  let status: ReportStatus;
+  let reasons: string[];
+  if (pred.backend === 'ensemble' && pred.label === 'Unknown') {
+    status = 'Needs Review';
+    reasons = ['MobileNetV2 and Hydro-Vision disagree — manual review required.', ...flags];
+  } else {
+    [status, reasons] = decideStatus(pred.label, pred.confidence, flags);
+  }
   if (pred.message) reasons.push(pred.message);
 
   let rainMm: number | null;

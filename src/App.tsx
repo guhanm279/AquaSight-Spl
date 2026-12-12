@@ -25,6 +25,7 @@ const NAV_ITEMS: Array<{ name: string; icon: string; slug: PageSlug }> = [
 const AI_SHORT: Record<string, string> = {
   keras: 'MobileNetV2',
   lite: 'Lite model',
+  ensemble: 'AI ensemble',
   'hydro-vision': 'Hydro-Vision',
   none: 'No model',
 };

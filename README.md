@@ -72,8 +72,11 @@ Design decisions worth knowing:
 
 ## Making the AI work
 
-The app picks the best available model automatically: **keras → lite → none**.
-With *none*, reports are not faked — they are held as "Needs Review" for an admin.
+The current TypeScript app combines the included MobileNetV2 model with Hydro-Vision when the
+TensorFlow model can be loaded. Matching predictions use the mean flood probability; disagreement
+is routed to manual review. If Python/TensorFlow or the model is unavailable, Hydro-Vision remains
+active as a fallback. Set `AQUASIGHT_BACKEND=none` to disable automatic classification and route
+reports to manual review. Python 3, TensorFlow, NumPy, and Pillow are required for MobileNetV2.
 
 | | Lightweight model | MobileNetV2 model |
 |---|---|---|
