@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: aquasight
+    runtime: node
+    buildCommand: npm ci && python3 -m venv .venv && .venv/bin/python -m pip install --upgrade pip && .venv/bin/python -m pip install -r requirements.txt && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/config
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: AQUASIGHT_PYTHON
+        value: .venv/bin/python
+      - key: AQUASIGHT_BACKEND
+        value: ensemble

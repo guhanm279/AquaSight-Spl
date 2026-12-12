@@ -71,7 +71,12 @@ function initializeWorker(): Promise<void> {
       reject(error);
     };
 
-    const python = process.env.AQUASIGHT_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+    const configuredPython = process.env.AQUASIGHT_PYTHON;
+    const python = configuredPython
+      ? path.resolve(config.ROOT, configuredPython)
+      : process.platform === 'win32'
+        ? 'python'
+        : 'python3';
     const child = spawn(python, ['-u', WORKER_PATH], {
       cwd: config.ROOT,
       env: { ...process.env, PYTHONUNBUFFERED: '1', TF_CPP_MIN_LOG_LEVEL: '2' },

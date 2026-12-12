@@ -34,7 +34,7 @@ import { generateComplaintPdfBuffer } from './server/utils/pdfService.ts';
 import { getModelStatus, ReportError, submitReport } from './server/utils/reportService.ts';
 import { warmMobileNetWorker } from './server/utils/modelWorker.ts';
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 const MAX_FAILS = 5;
 const LOCK_MS = 60_000;
@@ -597,7 +597,7 @@ async function startServer() {
   } else {
     const distDir = path.join(config.ROOT, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.get('/{*path}', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

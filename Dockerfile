@@ -1,26 +1,26 @@
-FROM python:3.11-slim
+FROM node:24-bookworm-slim
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+ENV NODE_ENV=production \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PORT=8501
+    AQUASIGHT_PYTHON=/opt/aquasight-venv/bin/python
 
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 \
+    && apt-get install -y --no-install-recommends python3 python3-venv \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements-deploy.txt requirements.txt ./
-RUN pip install --no-cache-dir -r requirements-deploy.txt
+RUN python3 -m venv /opt/aquasight-venv
+
+COPY package*.json ./
+RUN npm ci
+
+COPY requirements.txt ./
+RUN /opt/aquasight-venv/bin/python -m pip install --no-cache-dir -r requirements.txt
 
 COPY . .
-RUN test -s ai_model/model/aquasight_flood_model.keras \
-    && mkdir -p database static/uploaded_photos static/generated_complaints \
-    && useradd --create-home --uid 10001 aquasight \
-    && chown -R aquasight:aquasight database static
+RUN npm run build
 
-USER aquasight
-EXPOSE 8501
-VOLUME ["/app/database", "/app/static/uploaded_photos", "/app/static/generated_complaints"]
-
-CMD ["sh", "-c", "streamlit run app/main.py --server.address=0.0.0.0 --server.port=${PORT}"]
+EXPOSE 3000
+CMD ["npm", "start"]

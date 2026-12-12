@@ -4,64 +4,50 @@
 Residents upload a flood photo + location; AI verifies it; verified reports appear on a live map, merge into hotspots,
 get a hazard score, and trigger website alerts (and optionally Telegram).
 
-## Quick start (5 minutes)
+## Quick start
 
-**Windows (Command Prompt)**
-```
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-copy .env.example .env
-streamlit run app/main.py
-```
-**macOS / Linux**
+This repository runs a TypeScript/Express API and React/Vite frontend. Use Node.js 24 and Python 3 for MobileNetV2
+inference; if Python or TensorFlow is unavailable, Hydro-Vision continues as a fallback.
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-streamlit run app/main.py
+npm ci
+npm run dev
 ```
-Set a unique `ADMIN_USERNAME` and strong `ADMIN_PASSWORD` in `.env`; admin access stays disabled until both are set. Optionally set `CARTO_API_KEY` for CARTO basemaps. Do not paste credentials or API keys into Python source or commit `.env`. Then open **Admin Panel → C. Operations → Load Demo Scenario** to fill the map with a
-high-risk hotspot, a moderate hotspot and a few other reports, so you can see everything working before any real data exists.
 
-## Deploy with the image model enabled
+The development server is available at `http://localhost:3000`. To use MobileNetV2 locally, install the model
+dependencies in a Python environment and set `AQUASIGHT_PYTHON` to that environment's Python executable.
+Configure secrets using environment variables or a local `.env` file; never commit `.env`.
 
-The Docker image pins a supported Python runtime, installs TensorFlow CPU inference dependencies, and includes the
-MobileNetV2 model. The build intentionally fails if `ai_model/model/aquasight_flood_model.keras` is missing.
-Build and run from the project root:
+## Deploy to Render
+
+The root `render.yaml` defines a native Node web service and its build, start, health-check, and model-worker settings.
+In Render, create a **Blueprint** from this repository and select the `main` branch. For an existing manual service,
+set its runtime to **Node**, build command to the `buildCommand` in `render.yaml`, start command to `npm start`,
+and health-check path to `/api/config`.
+
+The build installs JavaScript dependencies with `npm ci`, creates a Python virtual environment, installs
+`requirements.txt` (TensorFlow CPU, NumPy, and Pillow), and builds the frontend. The included `.node-version`
+selects Node 24.24.0. Set `ADMIN_USERNAME`, a strong `ADMIN_PASSWORD`, and any optional integration credentials in
+Render's Environment settings; do not put secrets in `render.yaml` or Git.
+
+For Docker deployments, the root Dockerfile builds and runs the same Node app and Python model worker. Build and run
+it with:
 
 ```bash
 docker build -t aquasight .
-docker run --env-file .env -p 8501:8501 \
-  -v aquasight-db:/app/database \
-  -v aquasight-uploads:/app/static/uploaded_photos \
-  -v aquasight-complaints:/app/static/generated_complaints \
-  aquasight
+docker run --env-file .env -p 3000:3000 -e PORT=3000 aquasight
 ```
 
-Set a unique `ADMIN_USERNAME` and a strong `ADMIN_PASSWORD` in the deployment environment (or `.env` for local
-Docker use). Admin access stays disabled when either value is missing or the password is still the example default;
-citizen reporting and public pages remain available. Never commit `.env`. Attach persistent storage for the three
-Docker volumes when deploying to a hosting provider because SQLite data and uploaded evidence otherwise may not
-survive container replacement. The app is a prototype, not an official emergency-warning service.
-
-For a native Render Python web service instead of Docker, keep the service's build command as
-`pip install -r requirements.txt` and use this start command:
-
-```bash
-streamlit run app/main.py --server.address=0.0.0.0 --server.port $PORT
-```
-
-The root `.python-version` pins Render to Python 3.11, and `requirements.txt` installs TensorFlow CPU on Linux;
-after pushing changes, trigger a **Clear build cache & deploy** if Render still reports “No model” so it reinstalls
-the updated dependencies. Check the deploy logs for a successful TensorFlow install before testing a photo.
+Render's local filesystem is ephemeral unless a persistent disk is configured. This prototype keeps reports and
+uploaded photos in process memory, so they do not survive restarts or deploys; persistent storage/database support
+is needed before using it for durable reporting. AquaSight is not an official emergency-warning service.
 
 ## The interface — "Deep Ocean Intelligence"
 
-The UI implements the Stitch design export (`docs/design/aquasight_design_system.md`): dark marine surfaces
+The UI follows the design system (`docs/design/aquasight_design_system.md`): dark marine surfaces
 (`#071827 → #0B2538 → #102F43`), teal/cyan accents, Manrope / Inter / JetBrains Mono type, 1 px structural borders, a fixed
 256 px sidebar with a top status bar, and risk colours (red / amber / green) used **only** for severity, hazard scores and alerts.
-Tokens live in `app/theme.css`, components in `app/ui.py`, icons in `app/icons.py`. Pages are bookmarkable (`?page=map`, `alerts`, …).
+Tokens live in `src/styles/theme.css`; pages and reusable components live under `src/`. Pages are bookmarkable (`?page=map`, `alerts`, …).
 The interface includes restrained rain/water motion and honors the device's reduced-motion preference.
 
 Design decisions worth knowing:
@@ -72,26 +58,12 @@ Design decisions worth knowing:
 
 ## Making the AI work
 
-The current TypeScript app combines the included MobileNetV2 model with Hydro-Vision when the
-TensorFlow model can be loaded. Matching predictions use the mean flood probability; disagreement
-is routed to manual review. If Python/TensorFlow or the model is unavailable, Hydro-Vision remains
-active as a fallback. Set `AQUASIGHT_BACKEND=none` to disable automatic classification and route
-reports to manual review. Python 3, TensorFlow, NumPy, and Pillow are required for MobileNetV2.
-
-| | Lightweight model | MobileNetV2 model |
-|---|---|---|
-| Train | `python ai_model/train_lite.py` | `python ai_model/train_model.py` |
-| Needs | nothing extra, any laptop CPU, ~1 min | `pip install -r requirements-tf.txt`, GPU/Colab recommended |
-| How | OpenCV colour/texture/edge features + calibrated scikit-learn classifier | transfer learning + fine-tuning |
-| Expect | decent baseline, weaker on hard negatives | best accuracy once you have 300+ images/class |
-
-1. Collect photos into `dataset/flood` and `dataset/non_flood` (see `dataset/README.md`; **include puddles and wet roads as non-flood**).
-2. `python ai_model/prepare_dataset.py --quarantine-duplicates` — finds corrupt files, duplicates and mislabelled images.
-3. Train. You get a 70/15/15 split, calibrated probabilities, and a held-out **test report** (accuracy, precision, recall, F1, false-alert rate)
-   which is also shown in the Admin page. Targets from your design doc: ≥ 80% on the first four.
-4. Test a single photo: `python ai_model/predict_image.py photo.jpg`.
-
-`python tools/make_synthetic_dataset.py` generates cartoon images **only to smoke-test the code**; never train your real model on them.
+The app combines the included MobileNetV2 model with Hydro-Vision when TensorFlow can be loaded.
+Matching predictions are averaged; disagreement goes to manual review. If Python, TensorFlow, or the model
+is unavailable, Hydro-Vision remains active as a fallback. Set `AQUASIGHT_BACKEND=none` to disable
+automatic classification. Model inference dependencies are declared in `requirements.txt`, and the model
+is `ai_model/model/aquasight_flood_model.keras`. This repository does not include training scripts or labeled
+training data. Validate against real held-out flood and non-flood photos before relying on automatic verification.
 
 ## What happens when someone submits a report
 
@@ -126,15 +98,13 @@ administrator credentials are verified; administrative review, email and operati
 See `.env.example`. Set `CARTO_API_KEY` for the Dark Ocean GIS and Light map layers; the key is sent as `?key=...` on every CARTO tile URL. The Street map layer uses OpenStreetMap and does not need a CARTO key. Keep the CARTO and OpenStreetMap attribution visible. Thresholds live in `config.py`. Telegram: create a bot with @BotFather, add it to a group, put the token and chat id in `.env`.
 Never commit `.env` (it is in `.gitignore`).
 
-## Tests
+## Validation
 
 ```bash
-python -X utf8 -m unittest discover -s tests -v
+npm ci
+npm run lint
+npm run build
 ```
-The suite covers hazard maths, hotspot grouping, alert rules, status decisions, rainfall parsing, EXIF/privacy, duplicate photos,
-Telegram de-duplication (and token-leak protection), database migrations, report submission, admin-reviewed correction email
-requests, PDF/photo attachments, lite-model train→predict label orientation, and stubbed page-rendering and HTML-escaping checks.
-These tests use a fake Streamlit, so they cannot judge appearance — open the app for that.
 
 ## What changed from v1 (bugs fixed)
 
@@ -162,6 +132,6 @@ These tests use a fake Streamlit, so they cannot judge appearance — open the a
 
 * Citizen reports can be wrong or malicious; the admin queue, photo checks and confidence rules reduce — not remove — that risk.
 * The AI is only as good as your dataset; report test metrics from *your* held-out photos, not from the demo.
-* SQLite and a shared admin password are fine for a prototype, not for production.
+* Reports and uploaded photos are currently stored in process memory and are lost on restart; durable storage is needed for production.
 * AquaSight is not an official warning system.
 "# AquaSight-" 
